@@ -46,6 +46,13 @@ class ExecContext:
 
     def prepare_run_script(self, command: str, target_tmp_dir=None) -> Path:
         """Create a shell script for running command and return script path."""
+        # The StepSecurity subscription check reads repository.private from the GitHub event
+        # payload. Real runners always provide one; give tests a public-repo payload.
+        if self.environ.get("GITHUB_ACTIONS") == "true" and "GITHUB_EVENT_PATH" not in self.environ:
+            event_path = self.tmp_file_path("event.json")
+            event_path.write_text('{"repository": {"private": false}}')
+            self.environ["GITHUB_EVENT_PATH"] = event_path
+
         script_name = "main.sh"
         script_path = self.tmp_file_path(script_name)
         with open(script_path, "w") as main_script:
