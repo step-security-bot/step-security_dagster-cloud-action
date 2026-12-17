@@ -56,8 +56,5 @@ COPY src/deploy.sh /deploy.sh
 COPY src/run.sh /run.sh
 COPY src/get_branch_deployment.sh /get_branch_deployment.sh
 
-# Gitlab scripts
-COPY src/gitlab_action gitlab_action
-
 # Use the venv python as the command
 CMD venv-dagster-cloud/bin/python3

@@ -243,7 +243,7 @@ def update_docker_action_references(
 @app.command()
 def update_action_version_references(
     version_tag: str,
-    glob_patterns: List[str] = ["github/**/*.yml", "github/**/*.yaml", "gitlab/**/*.yml", "gitlab/**/*.yaml"],
+    glob_patterns: List[str] = ["github/**/*.yml", "github/**/*.yaml"],
 ):
     """Update dagster-cloud-action version references in workflow templates."""
     info(f"Updating action version references to v{version_tag}")

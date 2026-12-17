@@ -1,10 +1,9 @@
 # Distrusted roots
 
-Root certificates that the images built from `src/Dockerfile` and
-`src/Dockerfile.dagster-manylinux-builder` must not trust. Both images are
-based on manylinux (AlmaLinux 8), which has not shipped a `ca-certificates`
-update for the October 2026 eMudhra/emSign intermediate CA compromise
-(https://emudhra.we-have-a-problem.com/), so the Dockerfiles copy these into
+Root certificates that the image built from `src/Dockerfile` must not trust.
+The image is based on manylinux (AlmaLinux 8), which has not shipped a
+`ca-certificates` update for the October 2026 eMudhra/emSign intermediate CA compromise
+(https://emudhra.we-have-a-problem.com/), so the Dockerfile copies these into
 `/etc/pki/ca-trust/source/blacklist/` (EL8's name for the trust blocklist) and
 run `update-ca-trust`, which is the RHEL-family equivalent of what Debian's
 patched package does.

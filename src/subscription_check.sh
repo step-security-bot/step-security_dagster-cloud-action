@@ -1,7 +1,7 @@
 #!/bin/bash -
 
 # StepSecurity maintained action subscription check.
-# Only meaningful on GitHub Actions; the same image is also used by GitLab CI.
+# Only meaningful on GitHub Actions; the image is also run by the tests outside it.
 if [ "$GITHUB_ACTIONS" != "true" ]; then
   exit 0
 fi
