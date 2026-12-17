@@ -1,4 +1,4 @@
-import json, os
+import json, os, shlex
 
 """
 Reads a JSON blob from the "INPUT_LOCATION" env var and decomposes it,
@@ -29,7 +29,8 @@ def main():
             for k, v in json.loads(os.getenv(INPUT_ENV_VAR_NAME)).items():
                 output_env_var_name = f"{OUTPUT_ENV_VAR_PREFIX}{k.upper()}"
                 if not os.getenv(output_env_var_name):
-                    f.write(f"{output_env_var_name}={v}\n")
+                    # quoted: the file is `source`d by deploy.sh/notify.sh, values must not be executed
+                    f.write(f"{output_env_var_name}={shlex.quote(str(v))}\n")
     print(OUTPUT_FILE_NAME)
 
 

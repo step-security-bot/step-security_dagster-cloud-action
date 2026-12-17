@@ -18,8 +18,16 @@ while (( !AWS_ECR_PASSWORD && count < 6 )); do
     REGISTRY_INFO=$(dagster-cloud serverless registry-info \
         --url "${DAGSTER_CLOUD_URL}/${INPUT_DEPLOYMENT}" \
         --api-token "$DAGSTER_CLOUD_API_TOKEN")
-    echo $REGISTRY_INFO > registry_info.env
-    source registry_info.env
+    # Read only the expected KEY=VALUE lines; never evaluate the CLI output as shell.
+    unset REGISTRY_URL AWS_ECR_USERNAME AWS_ECR_PASSWORD AWS_DEFAULT_REGION CUSTOM_BASE_IMAGE_ALLOWED
+    while IFS= read -r line; do
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "$key" in
+            REGISTRY_URL|AWS_ECR_USERNAME|AWS_ECR_PASSWORD|AWS_DEFAULT_REGION|CUSTOM_BASE_IMAGE_ALLOWED)
+                export "$key=$value" ;;
+        esac
+    done <<< "$REGISTRY_INFO"
     count=$(($count + 1))
     if [ ! -z "$AWS_ECR_PASSWORD" ]; then
         echo "Loaded registry information."

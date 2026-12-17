@@ -71,12 +71,12 @@ runs:
 
     - name: Checkout target repo
       if: inputs.checkout_repo == 'true'
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         ref: ${{ github.sha }}
 
     - name: Checkout action repo
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         repository: step-security/dagster-cloud-action
         ref: ${{ env.DAGSTER_ACTION_REF }}
@@ -101,12 +101,12 @@ runs:
 
     - name: Set up Docker Buildx
       if: ${{ github.event.pull_request.state != 'closed' }}
-      uses: step-security/setup-buildx-action@v4
+      uses: step-security/setup-buildx-action@e50058a0fcd8d1a7d626c905502d010a468bf238 # v4
 
     # See https://github.com/docker/build-push-action/ for more info
     - name: Build and push Docker image
       if: ${{ github.event.pull_request.state != 'closed' }}
-      uses: step-security/docker-build-push-action@v7
+      uses: step-security/docker-build-push-action@b736dc8a921e02a288f956d3dd9111e276a4cfec # v7
       with:
         ssh: ${{ env.DOCKER_BUILD_SSH }}
         context: ${{ fromJson(inputs.location).directory }}
