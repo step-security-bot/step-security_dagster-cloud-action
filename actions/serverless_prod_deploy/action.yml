@@ -1,0 +1,148 @@
+name: "Dagster Serverless Prod Deploy"
+author: step-security
+description: "Pushes code locations to Dagster Cloud serverless prod deployment"
+inputs:
+  organization_id:
+    description: "Dagster Cloud organization ID"
+    required: true
+  dagster_cloud_api_token:
+    description: "Dagster Cloud API token"
+    required: true
+  location:
+    required: true
+    description: 'The code location to deploy. A JSON string consisting of keys "name", "directory", "registry", "location_file".'
+  env_vars:
+    required: false
+    description: "A JSON string of environment variables to store in the deployed code location image."
+  base_image:
+    required: false
+    description: "A string of the base image name for the deployed code location image."
+  deployment:
+    required: false
+    description: "The deployment to push to, defaults to 'prod'."
+    default: "prod"
+  checkout_repo:
+    required: false
+    description: "Whether to start the action by checking out the repository. Set to false if your workflow modifies the file structure before deploying."
+    default: 'true'
+
+runs:
+  using: "composite"
+  steps:
+    - name: Subscription check
+      env:
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        # validate subscription status
+        UPSTREAM="dagster-io/dagster-cloud-action"
+        ACTION_REPO="${GITHUB_ACTION_REPOSITORY:-}"
+        DOCS_URL="https://docs.stepsecurity.io/actions/stepsecurity-maintained-actions"
+
+        echo ""
+        echo -e "\033[1;36mStepSecurity Maintained Action\033[0m"
+        echo "Secure drop-in replacement for $UPSTREAM"
+        if [ "$REPO_PRIVATE" = "false" ]; then
+          echo -e "\033[32m✓ Free for public repositories\033[0m"
+        fi
+        echo -e "\033[36mLearn more:\033[0m $DOCS_URL"
+        echo ""
+
+        if [ "$REPO_PRIVATE" != "false" ]; then
+          SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
+
+          if [ "$SERVER_URL" != "https://github.com" ]; then
+            BODY=$(printf '{"action":"%s","ghes_server":"%s"}' "$ACTION_REPO" "$SERVER_URL")
+          else
+            BODY=$(printf '{"action":"%s"}' "$ACTION_REPO")
+          fi
+
+          API_URL="https://agent.api.stepsecurity.io/v1/github/$GITHUB_REPOSITORY/actions/maintained-actions-subscription"
+
+          RESPONSE=$(curl --max-time 3 -s -w "%{http_code}" \
+            -X POST \
+            -H "Content-Type: application/json" \
+            -d "$BODY" \
+            "$API_URL" -o /dev/null) && CURL_EXIT_CODE=0 || CURL_EXIT_CODE=$?
+
+          if [ $CURL_EXIT_CODE -ne 0 ]; then
+            echo "Timeout or API not reachable. Continuing to next step."
+          elif [ "$RESPONSE" = "403" ]; then
+            echo -e "::error::\033[1;31mThis action requires a StepSecurity subscription for private repositories.\033[0m"
+            echo -e "::error::\033[31mLearn how to enable a subscription: $DOCS_URL\033[0m"
+            exit 1
+          fi
+        fi
+      shell: bash
+
+    - name: Checkout target repo
+      if: inputs.checkout_repo == 'true'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ github.sha }}
+
+    - name: Checkout action repo
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        repository: step-security/dagster-cloud-action
+        ref: ${{ env.DAGSTER_ACTION_REF }}
+        path: ./action-repo/
+      env:
+        # We need to make sure we are grabbing the right ref for both external invocation of the
+        # actions (std) as well as internal invocations of the actions (internal tests).
+        # We need to get the local action ref, but this is available in the evaluation of `env`, not
+        # during the run time evaluation or the parameter evaluation:
+        # https://github.com/orgs/community/discussions/25283
+        DAGSTER_ACTION_REF: ${{ github.repository != 'step-security/dagster-cloud-action' && github.action_ref || github.head_ref }}
+
+    - name: Get serverless organization info
+      uses: ./action-repo/actions/utils/registry_info
+      with:
+        organization_id: ${{ inputs.organization_id }}
+        deployment: ${{ inputs.deployment }}
+      env:
+        DAGSTER_CLOUD_API_TOKEN: ${{ inputs.dagster_cloud_api_token }}
+
+    - name: Login to ECR
+      run: echo "$AWS_ECR_PASSWORD" | docker login --username "$AWS_ECR_USERNAME" --password-stdin "$REGISTRY_URL"
+      shell: bash
+
+    - name: Set up Docker Buildx
+      uses: step-security/setup-buildx-action@e50058a0fcd8d1a7d626c905502d010a468bf238 # v4
+
+    - name: Copy user code template file
+      uses: ./action-repo/actions/utils/copy_template
+      with:
+        target_directory: ${{ fromJson(inputs.location).directory }}
+        env_vars: ${{ inputs.env_vars }}
+        base_image: ${{ inputs.base_image }}
+
+    - name: generate short github sha
+      shell: bash
+      id: generate-short-sha
+      run: |
+          echo "SHORT_SHA=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+
+    - name: Build and push Docker image
+      uses: step-security/docker-build-push-action@b736dc8a921e02a288f956d3dd9111e276a4cfec # v7
+      with:
+        ssh: ${{ env.DOCKER_BUILD_SSH }}
+        context: ${{ fromJson(inputs.location).directory }}
+        push: true
+        tags: "${{ env.REGISTRY_URL }}:${{ inputs.deployment }}-${{ fromJson(inputs.location).name }}-${{ env.SHORT_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        labels: |
+          branch=${{ github.head_ref }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Deploy to Dagster Cloud
+      uses: ./action-repo/actions/utils/deploy
+      id: deploy
+      with:
+        organization_id: ${{ inputs.organization_id }}
+        deployment: ${{ inputs.deployment }}
+        pr: "${{ github.event.number }}"
+        location: ${{ inputs.location }}
+        image_tag: ${{ inputs.deployment }}-${{ fromJson(inputs.location).name }}-${{ env.SHORT_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+        registry: ${{ env.REGISTRY_URL }}
+      env:
+        DAGSTER_CLOUD_API_TOKEN: ${{ inputs.dagster_cloud_api_token }}

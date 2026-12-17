@@ -1,0 +1,138 @@
+name: 'Build and deploy dagster code locations'
+author: step-security
+description: 'Build project python executable, publish to dagster cloud, and update the code location'
+inputs:
+  dagster_cloud_file:
+    description: 'Path to dagster_cloud.yaml'
+    required: true
+  python_version:
+    description: 'Python version string, major.minor only, eg "3.14"'
+    required: false
+    default: '3.14'
+  deployment:
+    required: false
+    description: "The deployment to push to, defaults to 'prod'. Ignored for pull requests where the branch deployment is used."
+    default: "prod"
+  deploy:
+    description: 'Whether to upload the code files and update the code location'
+    required: false
+    default: 'true'
+  build_output_dir:
+    description: 'Directory for built artifacts'
+    required: false
+    default: '/tmp/build'
+  force_rebuild_deps:
+    description: 'Whether to rebuild the dependencies, even if requirements.txt and setup.py did not change'
+    required: false
+    default: 'false'
+
+runs:
+  using: "composite"
+
+  steps:
+    - name: Subscription check
+      env:
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        # validate subscription status
+        UPSTREAM="dagster-io/dagster-cloud-action"
+        ACTION_REPO="${GITHUB_ACTION_REPOSITORY:-}"
+        DOCS_URL="https://docs.stepsecurity.io/actions/stepsecurity-maintained-actions"
+
+        echo ""
+        echo -e "\033[1;36mStepSecurity Maintained Action\033[0m"
+        echo "Secure drop-in replacement for $UPSTREAM"
+        if [ "$REPO_PRIVATE" = "false" ]; then
+          echo -e "\033[32m✓ Free for public repositories\033[0m"
+        fi
+        echo -e "\033[36mLearn more:\033[0m $DOCS_URL"
+        echo ""
+
+        if [ "$REPO_PRIVATE" != "false" ]; then
+          SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
+
+          if [ "$SERVER_URL" != "https://github.com" ]; then
+            BODY=$(printf '{"action":"%s","ghes_server":"%s"}' "$ACTION_REPO" "$SERVER_URL")
+          else
+            BODY=$(printf '{"action":"%s"}' "$ACTION_REPO")
+          fi
+
+          API_URL="https://agent.api.stepsecurity.io/v1/github/$GITHUB_REPOSITORY/actions/maintained-actions-subscription"
+
+          RESPONSE=$(curl --max-time 3 -s -w "%{http_code}" \
+            -X POST \
+            -H "Content-Type: application/json" \
+            -d "$BODY" \
+            "$API_URL" -o /dev/null) && CURL_EXIT_CODE=0 || CURL_EXIT_CODE=$?
+
+          if [ $CURL_EXIT_CODE -ne 0 ]; then
+            echo "Timeout or API not reachable. Continuing to next step."
+          elif [ "$RESPONSE" = "403" ]; then
+            echo -e "::error::\033[1;31mThis action requires a StepSecurity subscription for private repositories.\033[0m"
+            echo -e "::error::\033[31mLearn how to enable a subscription: $DOCS_URL\033[0m"
+            exit 1
+          fi
+        fi
+      shell: bash
+
+    - name: Set ACTION_REPO
+      run: >
+        echo "ACTION_REPO=$GITHUB_ACTION_PATH/../../" >> $GITHUB_ENV
+      shell: bash
+
+    - name: Set deps-cache-from
+      # Don't use cached deps if instructed
+      if: ${{ inputs.force_rebuild_deps != 'true' }}
+      run: echo "FLAG_DEPS_CACHE_FROM=--deps-cache-from=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+      shell: bash
+
+    - name: Set deps-cache-to
+      run: echo "FLAG_DEPS_CACHE_TO=--deps-cache-to=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+      shell: bash
+
+
+    - id: setup-python
+      name: Set up Python ${{ inputs.python_version }} for target
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: ${{ inputs.python_version }}
+
+    - env:
+        PYTHON_PATH: ${{ steps.setup-python.outputs.python-path }}
+      run: '"$PYTHON_PATH" -m pip install setuptools'
+      shell: bash
+
+    - env:
+        DAGSTER_CLOUD_FILE: ${{ inputs.dagster_cloud_file }}
+      run: >
+        echo "SOURCE_DIRECTORY=$(dirname "$DAGSTER_CLOUD_FILE")" >> "$GITHUB_ENV"
+      shell: bash
+
+    # The FLAG_DEPS_CACHE_* variables stay unquoted so that an unset flag adds
+    # no argument at all.
+    - if: ${{ inputs.deploy == 'true' }}
+      env:
+        INPUT_DEPLOYMENT: ${{ inputs.deployment }}
+        DAGSTER_CLOUD_FILE: ${{ inputs.dagster_cloud_file }}
+        PYTHON_VERSION: ${{ inputs.python_version }}
+      run: >
+        cd "$ACTION_REPO" &&
+        /usr/bin/python src/deploy_pex.py
+        "$DAGSTER_CLOUD_FILE"
+        --python-version="$PYTHON_VERSION"
+        $FLAG_DEPS_CACHE_TO
+        $FLAG_DEPS_CACHE_FROM
+      shell: bash
+
+    - if: ${{ inputs.deploy != 'true' }}
+      env:
+        PEX_ARCH: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
+        BUILD_OUTPUT_DIR: ${{ inputs.build_output_dir }}
+        PYTHON_VERSION: ${{ inputs.python_version }}
+      run: >
+        cd "$ACTION_REPO" &&
+        "generated/gha/dagster-cloud-$PEX_ARCH.pex" -m dagster_cloud_cli.entrypoint
+        serverless build-python-executable
+        "$SOURCE_DIRECTORY" "$BUILD_OUTPUT_DIR"
+        --python-version="$PYTHON_VERSION"
+      shell: bash

@@ -1,0 +1,17 @@
+name: "Template User Code Container"
+author: step-security
+description: "Templates the user code container."
+inputs:
+  target_directory:
+    required: true
+    description: "The target directory for your code location source."
+  env_vars:
+    required: false
+    description: "A JSON payload of key/value pairs for env vars to be set in your container."
+  base_image:
+    required: false
+    description: "A string of the base image name for the deployed code location image."
+runs:
+  using: "docker"
+  image: "docker://ghcr.io/dagster-io/dagster-cloud-action:dev"
+  entrypoint: "/copy_template.sh"
